@@ -129,6 +129,47 @@ setInterval(function () {
   else if (peer.disconnected) peer.reconnect();
 }, 30000);
 
+// ── فحص أن الجوالات تقدر توصل الشاشة ──
+// اتصال الشاشة بسيرفر الإشارة ممكن يموت بصمت: الشاشة تحسبه شغّال (وتكتب «متصل») والسيرفر نسي رقمها،
+// فكل جوال جديد يطلع له «الشاشة غير متصلة». فالشاشة تسوي كل دقيقة زائرًا مؤقتًا يطلب رقمها من السيرفر مثل الجوال
+// بالضبط. إذا وصل طلبه للشاشة (onConn) فهي سليمة، وإذا ما وصل خلال ٨ ثوانٍ أو رد السيرفر أن رقمها غير موجود
+// مرتين ورا بعض، تسجّل نفسها من جديد بدون ما تقطع الجوالات المتصلة.
+// التأكيد بوصول الطلب لا بغياب الرفض: السيرفر أحيانًا ما يرد بالرفض إذا فيه جوال ثاني يحاول بنفس الوقت.
+var reach = null, reachMiss = 0;
+function checkReach(done) {
+  if (reach || !peer || !online || restarting || stopped || peer.destroyed || peer.disconnected) { if (done) done(null); return; }
+  var me = peer, r = reach = { token: Math.random().toString(36).slice(2, 12) };
+  var probe = new Peer('sanadchk-' + r.token, { debug: 0, config: { iceServers: [] } });
+  function end(ok) {
+    if (r.done) return;
+    r.done = true;
+    clearTimeout(r.timer);
+    try { probe.destroy(); } catch (e) {}
+    if (reach === r) reach = null;
+    if (ok === true) reachMiss = 0;
+    else if (ok === false && me === peer && !me.destroyed && !me.disconnected) {
+      if (++reachMiss < 2) setTimeout(checkReach, 10000);
+      else {
+        reachMiss = 0;
+        online = false;
+        setStatus('bad', 'انقطع الاتصال، جارٍ إعادة المحاولة…');
+        try { me.disconnect(); } catch (x) {}
+      }
+    }
+    if (done) done(ok);
+  }
+  r.end = end;
+  // ما قدر الزائر نفسه يتصل بالسيرفر = النت أو السيرفر، مو الشاشة: لا نحكم
+  r.timer = setTimeout(function () { end(null); }, 10000);
+  probe.on('error', function (e) { end(e.type === 'peer-unavailable' ? false : null); });
+  probe.on('open', function () {
+    clearTimeout(r.timer);
+    r.timer = setTimeout(function () { end(false); }, 8000);
+    probe.connect('sanad-' + sid, { serialization: 'raw', reliable: true, metadata: { probe: r.token } }).on('error', function () {});
+  });
+}
+setInterval(checkReach, 60000);
+
 // ── الرقم السري ──
 // أي جوال يتصل لازم يرسل الرقم الصحيح قبل ما يشوف أي ملف أو يتحكم بشي.
 // الرقم محفوظ في الشاشة (الافتراضي 1234)، ويتغيّر من جوال داخل بالرقم الحالي.
@@ -191,6 +232,17 @@ function showSteps() {
 showSteps();
 
 function onConn(conn) {
+  // زائر الفحص (checkReach): وصوله يكفي دليلًا أن السيرفر يعرف الشاشة، وما يُعدّ جهازًا
+  if (conn.metadata && conn.metadata.probe) {
+    if (reach && conn.metadata.probe === reach.token) reach.end(true);
+    try { conn.close(); } catch (e) {}
+    // المكتبة تترك أثر كل زائر في ذاكرتها، والفحص كل دقيقة والشاشة تشتغل أيام
+    var p = peer;
+    setTimeout(function () {
+      try { p._connections.delete(conn.peer); p._lostMessages.delete(conn.connectionId); } catch (e) {}
+    }, 5000);
+    return;
+  }
   conn.rx = null;
   conn.ok = false;
   conn.on('open', function () { if (pin) send(conn, { t: 'auth' }); else admit(conn); });
