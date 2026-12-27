@@ -441,12 +441,23 @@ var SHEET_MAX_ROWS = 3000, SHEET_MAX_COLS = 150, XL_K = 1.6;   // XL_K: تكبي
 function loadSheet(f) {
   return f.blob.arrayBuffer().then(function (buf) {
     f.book = XLSX.read(new Uint8Array(buf), { type: 'array', cellStyles: true });
+    hideSheets(f.book);
     f.grids = [];
     f.pages = f.book.SheetNames.length || 1;
     f.ratio = 16 / 9;
     var g = sheetGrid(f, 0);
     if (!g.nr && f.pages === 1) throw new Error('empty');
     f.thumb = sheetThumb(g);
+  });
+}
+
+// الورقة المخفية في الإكسل ما تظهر على الشاشة: تنشال من الملف بعد القراءة، فما تبقى في التبويبات ولا في العدد ولا في التقليب
+function hideSheets(book) {
+  var info = (book.Workbook && book.Workbook.Sheets) || [];
+  book.SheetNames = book.SheetNames.filter(function (n, i) {
+    if (!info[i] || !info[i].Hidden) return true;
+    delete book.Sheets[n];
+    return false;
   });
 }
 
