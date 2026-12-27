@@ -440,7 +440,7 @@ var SHEET_MAX_ROWS = 3000, SHEET_MAX_COLS = 150, XL_K = 1.6;   // XL_K: تكبي
 
 function loadSheet(f) {
   return f.blob.arrayBuffer().then(function (buf) {
-    f.book = XLSX.read(new Uint8Array(buf), { type: 'array', cellStyles: true });
+    f.book = readBook(f.name, new Uint8Array(buf));
     hideSheets(f.book);
     f.grids = [];
     f.pages = f.book.SheetNames.length || 1;
@@ -449,6 +449,15 @@ function loadSheet(f) {
     if (!g.nr && f.pages === 1) throw new Error('empty');
     f.thumb = sheetThumb(g);
   });
+}
+
+// ملف CSV ما يقول ترميزه، والمكتبة تحسبه لاتينيًا فيتكسّر العربي: نجرّب UTF-8، وإذا ما طابق فهو ترميز ويندوز العربي
+function readBook(name, bytes) {
+  if (!/\.csv$/i.test(name) || bytes[0] >= 0xFE) return XLSX.read(bytes, { type: 'array', cellStyles: true });
+  var text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch (e) { text = new TextDecoder('windows-1256').decode(bytes); }
+  return XLSX.read(text, { type: 'string', cellStyles: true });
 }
 
 // الورقة المخفية في الإكسل ما تظهر على الشاشة: تنشال من الملف بعد القراءة، فما تبقى في التبويبات ولا في العدد ولا في التقليب
